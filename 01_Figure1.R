@@ -5,13 +5,8 @@ suppressPackageStartupMessages({
   library(grid)
 })
 
-set.seed(20260831)
-project_root <- Sys.getenv("OBESITY_CACHEXIA_DATA", "data")
-analysis_dir <- file.path(project_root, "mouse", "RROH", "analysis_RRHO2_enrichment")
-must_exist <- function(path) {
-  if (!file.exists(path)) stop("Required input not found: ", path)
-  invisible(path)
-}
+source(file.path("R", "utils.R"), local = TRUE)
+
 blend_hex <- function(x, target = "#FAF7F2", amount = 0.72) {
   rgb <- grDevices::col2rgb(x) / 255
   target_rgb <- grDevices::col2rgb(rep(target, length(x))) / 255
@@ -20,7 +15,6 @@ blend_hex <- function(x, target = "#FAF7F2", amount = 0.72) {
 }
 
 morandi_red <- "#BB837B"
-morandi_red_dark <- "#9F6B65"
 morandi_red_light <- "#DBB8B2"
 morandi_warm <- "#CB9E97"
 morandi_blue <- "#899BB1"
@@ -33,10 +27,6 @@ ink <- "#38393B"
 muted <- "#69686B"
 line_col <- "#9D9897"
 soft_line <- "#D8CCC6"
-wrap_text <- function(x, width = 34) {
-  vapply(as.character(x), function(s) paste(strwrap(s, width = width), collapse = "\n"), character(1))
-}
-
 collection_display <- function(x) {
   fifelse(grepl("Hallmark", x, ignore.case = TRUE), "Hallmark", "Reactome")
 }
@@ -50,10 +40,6 @@ clean_term <- function(pathway, pathway_name = NA_character_, collection = "") {
   x <- gsub("^HALLMARK_", "", x)
   x <- gsub("^R-MMU-[0-9]+__", "", x)
   gsub("_", " ", x)
-}
-
-safe_log_fdr <- function(padj) {
-  -log10(pmax(padj, 1e-300))
 }
 
 contrast_info <- data.table(
@@ -97,7 +83,7 @@ rrho_info <- data.table(
   order_id = 1:4
 )
 
-##A##
+# Panel A. Study design and analysis workflow
 
 draw_panel_A <- function() {
   cols <- list(
@@ -232,9 +218,9 @@ draw_panel_A <- function() {
   }
 }
 
-panel_a <- draw_panel_A
+panel_a <- grid::grid.grabExpr(draw_panel_A())
 
-##B##
+# Panel B. Differential expression across adipose depots
 
 plot_panel_B <- function(de_summary) {
   de_main <- copy(de_summary[contrast %in% main_contrasts])
@@ -269,15 +255,14 @@ plot_panel_B <- function(de_summary) {
     labs(x = NULL, y = "FDR<0.05 genes", fill = NULL)
 }
 
-de_summary_path <- file.path(analysis_dir, "results", "de", "DESeq2_contrast_summary.tsv")
+de_summary_path <- figure_input(1, "differential_expression_summary.tsv")
 de_summary <- merge(fread(de_summary_path), contrast_info, by = "contrast", all.x = TRUE)
 panel_b <- plot_panel_B(de_summary)
 
-##C##
+# Panel C. Rank-rank overlap and quadrant gene counts
 
 make_rrho_heatmap <- function(comparison_id, plot_label, max_signal = 15) {
-  hypermat_path <- file.path(analysis_dir, "results", "rrho2", paste0(comparison_id, "_RRHO2_hypermat.tsv.gz"))
-  must_exist(hypermat_path)
+  hypermat_path <- figure_input(1, paste0(comparison_id, "_rrho2.tsv.gz"))
   hyper_dt <- fread(hypermat_path, header = TRUE)
   hyper_dt <- hyper_dt[, lapply(.SD, as.numeric)]
   hypermat <- as.matrix(hyper_dt)
@@ -339,7 +324,7 @@ plot_rrho_counts <- function(rrho_summary, comparison_ids) {
     labs(x = "Quadrant", y = NULL, fill = NULL)
 }
 
-plot_panel_D <- function(rrho_summary) {
+plot_panel_C_rrho2 <- function(rrho_summary) {
   sub_id <- "main_subcutaneous_GSE183239_scWAT_vs_GSE290937_iWAT"
   vis_id <- "main_visceral_GSE183239_vWAT_vs_GSE290937_eWAT"
   main_rrho_ids <- rrho_info[figure_group == "main", comparison]
@@ -352,13 +337,13 @@ plot_panel_D <- function(rrho_summary) {
     plot_layout(heights = c(1.05, 0.8))
 }
 
-rrho_summary_path <- file.path(analysis_dir, "results", "rrho2", "RRHO2_quadrant_summary.tsv")
+rrho_summary_path <- figure_input(1, "rrho2_quadrant_summary.tsv")
 rrho_summary <- merge(fread(rrho_summary_path), rrho_info, by = "comparison", all.x = TRUE)
-panel_c <- plot_panel_D(rrho_summary)
+panel_c <- plot_panel_C_rrho2(rrho_summary)
 
-##D##
+# Panel D. Cell-type marker enrichment by RRHO2 quadrant
 
-plot_panel_E <- function(overlap) {
+plot_panel_D_markers <- function(overlap) {
   display_levels <- c("level1_adipose_core6", "level2_immune")
   display_comparisons <- data.table(
     comparison_label = c("Main visceral", "Main subcutaneous"),
@@ -468,14 +453,13 @@ plot_panel_E <- function(overlap) {
     )
 }
 
-message("[load] Figure1 inputs")
-celltype_path <- file.path(analysis_dir, "results", "cell_type_attribution", "RRHO2_quadrant_cell_type_marker_overlap.tsv")
+celltype_path <- figure_input(1, "cell_type_marker_overlap.tsv")
 overlap <- fread(celltype_path)
-panel_d <- plot_panel_E(overlap)
+panel_d <- plot_panel_D_markers(overlap)
 
-##E##
+# Panel E. Hallmark and Reactome pathway enrichment
 
-plot_panel_C <- function(bulk) {
+plot_panel_E_gsea <- function(bulk) {
   focus_terms <- c(
     "HALLMARK_TNFA_SIGNALING_VIA_NFKB",
     "HALLMARK_IL6_JAK_STAT3_SIGNALING",
@@ -539,7 +523,7 @@ plot_panel_C <- function(bulk) {
     labs(x = NULL, y = NULL)
 }
 
-bulk_path <- file.path(analysis_dir, "results", "bulk_hallmark_reactome_gsea", "bulk_Hallmark_Reactome_fgsea_all.tsv.gz")
+bulk_path <- figure_input(1, "hallmark_reactome_gsea.tsv.gz")
 bulk <- fread(bulk_path)
 if (!"pathway_name" %in% names(bulk)) bulk[, pathway_name := NA_character_]
 bulk[, collection := collection_display(collection)]
@@ -553,4 +537,7 @@ bulk <- merge(
 bulk[is.na(plot_label), plot_label := contrast]
 bulk[is.na(order_id), order_id := 999L]
 
-panel_e <- plot_panel_C(bulk)
+panel_e <- plot_panel_E_gsea(bulk)
+
+figure1_panels <- list(A = panel_a, B = panel_b, C = panel_c, D = panel_d, E = panel_e)
+if (sys.nframe() == 0) export_panels(figure1_panels, 1)

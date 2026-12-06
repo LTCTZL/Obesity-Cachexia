@@ -1,17 +1,19 @@
-project_root <- Sys.getenv("OBESITY_CACHEXIA_DATA", "data")
-analysis_dir <- file.path(project_root, "mouse", "RROH", "analysis_RRHO2_enrichment")
 suppressPackageStartupMessages({
   library(dplyr)
   library(tidyr)
   library(tibble)
   library(readr)
   library(ggplot2)
+  library(igraph)
+  library(ggraph)
+  library(grid)
 })
 
-nichenet_rds <- file.path(project_root, "mouse/RROH/analysis_RRHO2_enrichment/results/aspc_nichenet_pyscenic_official_20260802/nichenet_Mac_lipid_Gpnmb_to_ASPC_official_wrapper_output.rds")
+source(file.path("R", "utils.R"), local = TRUE)
 
+nichenet_rds <- figure_input(8, "nichenet_aspc.rds")
 
-morandi <- list(
+ligand_colors <- list(
   ink = "#2B2926",
   grid = "#E8E1DB",
   offwhite = "#F7F3EF",
@@ -24,17 +26,17 @@ morandi <- list(
   lavender = "#B8A8C8"
 )
 
-theme_nature_morandi <- function(base_size = 6.5) {
+theme_ligand <- function(base_size = 6.5) {
   theme_classic(base_size = base_size, base_family = "Arial") +
     theme(
-      axis.line = element_line(linewidth = 0.35, colour = morandi$ink),
-      axis.ticks = element_line(linewidth = 0.28, colour = morandi$ink),
-      axis.text = element_text(colour = morandi$ink, size = base_size),
-      axis.title = element_text(colour = morandi$ink, size = base_size + 0.4),
-      plot.title = element_text(face = "bold", hjust = 0.5, size = base_size + 1.2, colour = morandi$ink),
-      legend.title = element_text(size = base_size, colour = morandi$ink),
-      legend.text = element_text(size = base_size - 0.3, colour = morandi$ink),
-      panel.grid.major = element_line(colour = morandi$grid, linewidth = 0.22),
+      axis.line = element_line(linewidth = 0.35, colour = ligand_colors$ink),
+      axis.ticks = element_line(linewidth = 0.28, colour = ligand_colors$ink),
+      axis.text = element_text(colour = ligand_colors$ink, size = base_size),
+      axis.title = element_text(colour = ligand_colors$ink, size = base_size + 0.4),
+      plot.title = element_text(face = "bold", hjust = 0.5, size = base_size + 1.2, colour = ligand_colors$ink),
+      legend.title = element_text(size = base_size, colour = ligand_colors$ink),
+      legend.text = element_text(size = base_size - 0.3, colour = ligand_colors$ink),
+      panel.grid.major = element_line(colour = ligand_colors$grid, linewidth = 0.22),
       panel.grid.minor = element_blank(),
       plot.margin = margin(5, 5, 5, 5)
     )
@@ -50,20 +52,22 @@ ligand_activities <- as_tibble(x$ligand_activities) %>%
   arrange(desc(aupr_corrected), desc(pearson)) %>%
   mutate(test_ligand = factor(test_ligand, levels = rev(test_ligand)))
 
-##A##
+# Panel A. NicheNet ligand activity
 
 p_rank <- ligand_activities %>%
   head(15) %>%
   ggplot(aes(aupr_corrected, test_ligand, fill = aupr_corrected)) +
-  geom_col(width = 0.72, colour = morandi$ink, linewidth = 0.15) +
-  scale_fill_gradient(low = morandi$pale, high = morandi$red_dark, guide = "none") +
+  geom_col(width = 0.72, colour = ligand_colors$ink, linewidth = 0.15) +
+  scale_fill_gradient(low = ligand_colors$pale, high = ligand_colors$red_dark, guide = "none") +
   labs(x = "AUPR corrected", y = NULL, title = "Trem2+ Mac -> ASPC ligand activity") +
-  theme_nature_morandi(6.8)
+  theme_ligand(6.8)
 
-##B##
+# Panel B. Ligand-target regulatory potential
 
-target_mat <- x$ligand_target_matrix
-target_mat <- target_mat[intersect(top_ligands, rownames(target_mat)), intersect(top_targets, colnames(target_mat)), drop = FALSE]
+target_mat <- x$ligand_target_matrix[
+  intersect(top_ligands, rownames(x$ligand_target_matrix)),
+  intersect(top_targets, colnames(x$ligand_target_matrix)), drop = FALSE
+]
 target_long <- as.data.frame(as.table(target_mat), stringsAsFactors = FALSE) %>%
   as_tibble() %>%
   rename(ligand = Var1, target = Var2, regulatory_potential = Freq) %>%
@@ -74,20 +78,17 @@ target_long <- as.data.frame(as.table(target_mat), stringsAsFactors = FALSE) %>%
 
 p_target <- ggplot(target_long, aes(target, ligand, fill = regulatory_potential)) +
   geom_tile(colour = "white", linewidth = 0.18) +
-  scale_fill_gradient(low = morandi$offwhite, high = morandi$red_dark, name = "Regulatory\npotential") +
+  scale_fill_gradient(low = ligand_colors$offwhite, high = ligand_colors$red_dark, name = "Regulatory\npotential") +
   labs(x = "Predicted target genes", y = "Prioritized ligands", title = "Ligand-target regulatory potential") +
-  theme_nature_morandi(6.4) +
+  theme_ligand(6.4) +
   theme(
     axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
     panel.grid = element_blank()
   )
 
-##C##
+# Panel C. Ligand and receptor differential expression
 
-lfc_path <- Sys.getenv(
-  "OBESITY_CACHEXIA_LIGAND_LFC",
-  file.path(project_root, "figure8", "Trem2Mac_to_ASPC_ligand_receptor_LFC_heatmap_data.tsv")
-)
+lfc_path <- figure_input(8, "ligand_receptor_fold_changes.tsv")
 diff_long <- read_tsv(lfc_path, show_col_types = FALSE) %>%
   mutate(
     row_label = factor(row_label, levels = rev(unique(row_label))),
@@ -96,30 +97,21 @@ diff_long <- read_tsv(lfc_path, show_col_types = FALSE) %>%
 p_diff <- ggplot(diff_long, aes(measure, row_label, fill = pmax(pmin(lfc, 3), -3))) +
   geom_tile(colour = "white", linewidth = 0.18) +
   scale_fill_gradient2(
-    low = morandi$blue_dark,
-    mid = morandi$offwhite,
-    high = morandi$red_dark,
+    low = ligand_colors$blue_dark,
+    mid = ligand_colors$offwhite,
+    high = ligand_colors$red_dark,
     midpoint = 0,
     limits = c(-3, 3),
     name = "log2FC"
   ) +
   labs(x = NULL, y = NULL, title = "Ligand and receptor differential expression") +
-  theme_nature_morandi(6.3) +
+  theme_ligand(6.3) +
   theme(
     axis.text.x = element_text(angle = 0, hjust = 0.5, vjust = 1),
     panel.grid = element_blank()
   )
 
-suppressPackageStartupMessages({
-  library(dplyr)
-  library(tidyr)
-  library(tibble)
-  library(readr)
-  library(ggplot2)
-  library(SCENIC)
-})
-
-theme_pub <- function(base_size = 8) {
+theme_regulon <- function(base_size = 8) {
   theme_classic(base_size = base_size, base_family = "Arial") +
     theme(
       plot.title = element_text(hjust = 0.5, face = "bold", size = base_size + 1),
@@ -138,7 +130,7 @@ theme_pub <- function(base_size = 8) {
     )
 }
 
-morandi <- list(
+regulon_colors <- list(
   red = "#B75E57",
   red_dark = "#8F3F3A",
   rose = "#D8A19C",
@@ -211,15 +203,15 @@ make_average_activity_heatmap <- function(
   ggplot(long, aes(group, regulon, fill = pmax(pmin(scaled_auc, 2.5), -2.5))) +
     geom_tile(color = "white", linewidth = 0.2) +
     scale_fill_gradient2(
-      low = morandi$blue,
-      mid = morandi$offwhite,
-      high = morandi$red_dark,
+      low = regulon_colors$blue,
+      mid = regulon_colors$offwhite,
+      high = regulon_colors$red_dark,
       midpoint = 0,
       limits = c(-2.5, 2.5),
       name = "Scaled\nAUCell"
     ) +
     labs(x = NULL, y = NULL, title = title) +
-    theme_pub(8) +
+    theme_regulon(8) +
     theme(
       axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
       panel.grid = element_blank()
@@ -269,10 +261,10 @@ make_regulon_violin <- function(
       color = "#3A3A3A",
       position = position_dodge(width = 0.9)
     ) +
-    scale_fill_manual(values = setNames(c(morandi$blue, morandi$red), group_order)) +
+    scale_fill_manual(values = setNames(c(regulon_colors$blue, regulon_colors$red), group_order)) +
     labs(x = NULL, y = "AUCell", title = title) +
     coord_flip() +
-    theme_pub(8) +
+    theme_regulon(8) +
     theme(panel.grid.major.y = element_blank())
 }
 
@@ -315,25 +307,23 @@ make_rss_dotplot <- function(
 
   ggplot(rss_tbl, aes(group, regulon, size = RSS, color = RSS)) +
     geom_point(alpha = 0.92) +
-    scale_color_gradient(low = morandi$blue_light, high = morandi$red_dark, name = "RSS") +
+    scale_color_gradient(low = regulon_colors$blue_light, high = regulon_colors$red_dark, name = "RSS") +
     scale_size(range = c(1.2, 4.8), name = "RSS") +
     labs(x = NULL, y = NULL, title = title) +
-    theme_pub(8) +
+    theme_regulon(8) +
     theme(
       panel.grid.major.x = element_blank(),
       axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1)
     )
 }
-aspc_scenic_dir <- file.path(project_root, "mouse/RROH/analysis_RRHO2_enrichment/results/aspc_nichenet_pyscenic_official_20260802")
-
-aspc_auc <- file.path(aspc_scenic_dir, "aspc_official_aucell.csv")
-aspc_meta <- file.path(aspc_scenic_dir, "aspc_metadata.tsv")
-aspc_diff <- file.path(aspc_scenic_dir, "aspc_official_regulon_activity_WT_CAC_vs_CTRL.tsv")
+aspc_auc <- figure_input(8, "aspc_aucell.csv")
+aspc_meta <- figure_input(8, "aspc_metadata.tsv")
+aspc_diff <- figure_input(8, "aspc_regulon_differential_activity.tsv")
 
 aspc_group_map <- c("WT_CAC" = "CAC ASPC", "CTRL" = "Control ASPC")
 aspc_group_order <- c("Control ASPC", "CAC ASPC")
 
-##D##
+# Panel D. SCENIC regulon specificity
 
 aspc_rss <- make_rss_dotplot(
   aspc_auc, aspc_meta,
@@ -344,7 +334,7 @@ aspc_rss <- make_rss_dotplot(
   title = "ASPC SCENIC RSS"
 )
 
-##E##
+# Panel E. Mean regulon activity by condition
 
 aspc_heat <- make_average_activity_heatmap(
   aspc_auc, aspc_meta, aspc_diff,
@@ -355,7 +345,7 @@ aspc_heat <- make_average_activity_heatmap(
   title = "ASPC SCENIC regulon activity"
 )
 
-##F##
+# Panel F. Cell-level regulon activity
 
 aspc_vln <- make_regulon_violin(
   aspc_auc, aspc_meta, aspc_diff,
@@ -366,31 +356,9 @@ aspc_vln <- make_regulon_violin(
   title = "Selected regulon AUCell in ASPC"
 )
 
-##G##
+# Panel G. CellOracle Rela and Nfkb1 target responses
 
-suppressPackageStartupMessages({
-  library(dplyr)
-  library(tidyr)
-  library(ggplot2)
-  library(ggrepel)
-  library(igraph)
-  library(ggraph)
-})
-
-celloracle_dir <- file.path(
-  project_root,
-  "results/aspc_virtual_perturbation_20260805/formal_rerun/celloracle_outputs"
-)
-sct_dir <- file.path(
-  project_root,
-  "results/aspc_virtual_perturbation_20260805/formal_rerun/sctenifoldknk"
-)
-sct_rds_dir <- file.path(
-  project_root,
-  "rds/aspc_virtual_perturbation_20260805/formal_rerun/sctenifoldknk"
-)
-
-morandi <- list(
+network_colors <- list(
   red = "#B65A54",
   red_dark = "#8F3F3A",
   blue = "#6F89A6",
@@ -403,28 +371,21 @@ morandi <- list(
   dark = "#2D2D2D"
 )
 
-theme_pub <- function(base_size = 7) {
+theme_target_response <- function(base_size = 7) {
   theme_classic(base_size = base_size) +
     theme(
-      text = element_text(family = "Arial", colour = morandi$dark),
+      text = element_text(family = "Arial", colour = network_colors$dark),
       plot.title = element_text(hjust = 0.5, face = "bold", size = base_size + 1),
       axis.title = element_text(size = base_size),
-      axis.text = element_text(size = base_size - 1, colour = morandi$dark),
+      axis.text = element_text(size = base_size - 1, colour = network_colors$dark),
       axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
       legend.title = element_text(size = base_size - 1),
       legend.text = element_text(size = base_size - 2),
-      strip.background = element_rect(fill = "white", colour = morandi$grey, linewidth = 0.25),
+      strip.background = element_rect(fill = "white", colour = network_colors$grey, linewidth = 0.25),
       strip.text = element_text(face = "bold", size = base_size - 1),
       panel.grid.major = element_line(colour = "#E8E2DD", linewidth = 0.25),
       panel.grid.minor = element_blank()
     )
-}
-
-read_required_csv <- function(path) {
-  if (!file.exists(path)) {
-    stop("Required file not found: ", path, call. = FALSE)
-  }
-  read.csv(path, check.names = FALSE, stringsAsFactors = FALSE)
 }
 
 cap_value <- function(x, limit) {
@@ -439,14 +400,11 @@ perturb_label <- function(condition, perturbation, TF) {
   paste(condition, perturbation, TF)
 }
 
-target_gene_path <- file.path(
-  celloracle_dir,
-  "CellOracle_formal_Rela_Nfkb1_KO_OE_target_gene_delta_nprop2_3_4.csv"
-)
+target_gene_path <- figure_input(8, "celloracle_nfkb_target_response.csv")
 gene_order <- c("Ccl2", "Cxcl1", "Cxcl2", "Il6", "Nfkbia", "Ccl7", "Tnfaip3", "Pparg")
 pert_order <- c("CAC KO Rela", "CAC KO Nfkb1", "CTRL OE Rela", "CTRL OE Nfkb1")
 
-target_gene <- read_required_csv(target_gene_path) %>%
+target_gene <- read.csv(target_gene_path, check.names = FALSE, stringsAsFactors = FALSE) %>%
   mutate(
     pert_label = perturb_label(condition, perturbation, TF),
     gene = factor(gene, levels = gene_order),
@@ -455,29 +413,26 @@ target_gene <- read_required_csv(target_gene_path) %>%
   ) %>%
   filter(n_propagation == 3, !is.na(gene), pert_label %in% pert_order)
 
-p_target_gene <- ggplot(target_gene, aes(x = pert_label, y = gene, fill = mean_delta_capped)) +
+panel_g <- ggplot(target_gene, aes(x = pert_label, y = gene, fill = mean_delta_capped)) +
   geom_tile(colour = "white", linewidth = 0.25) +
-  geom_text(aes(label = format_label(mean_delta, 2)), size = 1.65, family = "Arial", colour = morandi$dark) +
+  geom_text(aes(label = format_label(mean_delta, 2)), size = 1.65, family = "Arial", colour = network_colors$dark) +
   scale_fill_gradient2(
-    low = morandi$blue,
-    mid = morandi$cream,
-    high = morandi$red,
+    low = network_colors$blue,
+    mid = network_colors$cream,
+    high = network_colors$red,
     midpoint = 0,
     name = "Mean delta"
   ) +
   labs(x = NULL, y = NULL, title = "CellOracle ASPC target-gene response") +
-  theme_pub(7)
+  theme_target_response(7)
 
-##H##
+# Panel H. Nfkb1-centered knockout network
 
 remove_low_information_genes <- function(genes) {
   genes[!grepl("^(mt-|Mt-|Rpl|Rps|Gm[0-9])", genes)]
 }
 
-network_from_plotko_logic <- function(rds_path, ko_gene, top_n_extra = 28, q = 0.99) {
-  if (!file.exists(rds_path)) {
-    stop("Required RDS not found: ", rds_path, call. = FALSE)
-  }
+knockout_graph <- function(rds_path, ko_gene, top_n_extra = 28, q = 0.99) {
   obj <- readRDS(rds_path)
   dr <- as.data.frame(obj$diffRegulation)
   dr <- dr %>% mutate(sig = p.adj < 0.05)
@@ -519,17 +474,9 @@ network_from_plotko_logic <- function(rds_path, ko_gene, top_n_extra = 28, q = 0
   graph_from_data_frame(edge_df, directed = TRUE, vertices = vertices)
 }
 
-network_specs <- tibble::tibble(
-  KO_gene = c("Rela", "Nfkb1"),
-  rds_path = c(
-    file.path(sct_rds_dir, "scTenifoldKnk_formal_ASPC_CAC_Rela_KO_seed1.rds"),
-    file.path(sct_rds_dir, "scTenifoldKnk_formal_ASPC_CAC_Nfkb1_KO_seed1.rds")
-  )
-)
-
-network_plots <- lapply(seq_len(nrow(network_specs)), function(i) {
-  g <- network_from_plotko_logic(network_specs$rds_path[i], network_specs$KO_gene[i])
-  ggraph(g, layout = "fr") +
+plot_knockout_network <- function(rds_path, ko_gene) {
+  graph <- knockout_graph(rds_path, ko_gene)
+  ggraph(graph, layout = "fr") +
     geom_edge_link(
       aes(edge_colour = sign, edge_width = abs_weight),
       arrow = arrow(length = unit(1.2, "mm"), type = "closed"),
@@ -537,40 +484,30 @@ network_plots <- lapply(seq_len(nrow(network_specs)), function(i) {
       alpha = 0.72
     ) +
     geom_node_point(aes(fill = role), shape = 21, size = 3.1, colour = "white", stroke = 0.25) +
-    geom_node_text(aes(label = name), repel = TRUE, size = 1.8, family = "Arial", colour = morandi$dark) +
-    scale_edge_colour_manual(values = c("Positive" = morandi$red_dark, "Negative" = morandi$blue_dark)) +
+    geom_node_text(aes(label = name), repel = TRUE, size = 1.8, family = "Arial", colour = network_colors$dark) +
+    scale_edge_colour_manual(values = c("Positive" = network_colors$red_dark, "Negative" = network_colors$blue_dark)) +
     scale_edge_width(range = c(0.2, 1.0), guide = "none") +
-    scale_fill_manual(values = c("KO gene" = morandi$red, "Selected differential gene" = morandi$taupe)) +
-    labs(title = paste0("ASPC ", network_specs$KO_gene[i], " KO network")) +
+    scale_fill_manual(values = c("KO gene" = network_colors$red, "Selected differential gene" = network_colors$taupe)) +
+    labs(title = paste0("ASPC ", ko_gene, " KO network")) +
     theme_void(base_size = 7) +
     theme(
-      text = element_text(family = "Arial", colour = morandi$dark),
+      text = element_text(family = "Arial", colour = network_colors$dark),
       plot.title = element_text(hjust = 0.5, face = "bold", size = 8),
       legend.position = "bottom",
       legend.title = element_text(size = 6),
       legend.text = element_text(size = 5)
     )
-})
-panel_h <- network_plots[[2]]
+}
 
-##I##
+set.seed(1)
+panel_h <- plot_knockout_network(
+  figure_input(8, "sctenifold_nfkb_network.rds"),
+  "Nfkb1"
+)
 
-suppressPackageStartupMessages({
-  library(readr)
-  library(dplyr)
-  library(tidyr)
-  library(ggplot2)
-  library(scales)
-})
-tab_dir <- file.path(
-  project_root,
-  "mouse/RROH/analysis_RRHO2_enrichment/results/figure7_old_mac_lipid_mechanism_20260813/tables"
-)
-aspc_sct_dir <- file.path(
-  project_root,
-  "results/aspc_virtual_perturbation_20260805/formal_rerun/sctenifoldknk"
-)
-morandi <- list(
+# Panel I. scTenifoldKnk Rela and Nfkb1 perturbation
+
+significance_colors <- list(
   red = "#B75E57",
   red_dark = "#8F3F3A",
   blue = "#526A86",
@@ -580,17 +517,17 @@ morandi <- list(
   charcoal = "#2F2F2F"
 )
 
-theme_panel <- function(base_size = 7.2) {
+theme_perturbation_significance <- function(base_size = 7.2) {
   theme_classic(base_size = base_size, base_family = "Arial") +
     theme(
       plot.title = element_text(face = "bold", hjust = 0.5, size = base_size + 1.2, color = "#202020"),
-      axis.title = element_text(size = base_size, color = morandi$charcoal),
-      axis.text = element_text(size = base_size - 0.8, color = morandi$charcoal),
-      axis.line = element_line(linewidth = 0.30, color = morandi$charcoal),
-      axis.ticks = element_line(linewidth = 0.25, color = morandi$charcoal),
-      legend.title = element_text(size = base_size - 0.7, color = morandi$charcoal),
-      legend.text = element_text(size = base_size - 1.0, color = morandi$charcoal),
-      panel.grid.major = element_line(linewidth = 0.15, color = morandi$grid),
+      axis.title = element_text(size = base_size, color = significance_colors$charcoal),
+      axis.text = element_text(size = base_size - 0.8, color = significance_colors$charcoal),
+      axis.line = element_line(linewidth = 0.30, color = significance_colors$charcoal),
+      axis.ticks = element_line(linewidth = 0.25, color = significance_colors$charcoal),
+      legend.title = element_text(size = base_size - 0.7, color = significance_colors$charcoal),
+      legend.text = element_text(size = base_size - 1.0, color = significance_colors$charcoal),
+      panel.grid.major = element_line(linewidth = 0.15, color = significance_colors$grid),
       panel.grid.minor = element_blank(),
       plot.margin = margin(3, 4, 3, 3),
       plot.background = element_rect(fill = "white", color = NA),
@@ -598,11 +535,9 @@ theme_panel <- function(base_size = 7.2) {
     )
 }
 aspc_gene_order <- c("Ccl2", "Cxcl1", "Cxcl2", "Il6", "Nfkbia", "Ccl7", "Tnfaip3", "Pparg")
-pert_order <- c("CAC KO Rela", "CAC KO Nfkb1", "CTRL OE Rela", "CTRL OE Nfkb1")
+nfkb_tests <- figure_input(8, "sctenifold_nfkb_target_stability.csv")
 
-panel_g_file <- file.path(aspc_sct_dir, "scTenifoldKnk_formal_ASPC_CAC_Rela_Nfkb1_KO_target_gene_stability.csv")
-if (!file.exists(panel_g_file)) stop("Missing scTenifoldKnk panel G source: ", panel_g_file)
-aspc_sct_gene <- read_csv(panel_g_file, show_col_types = FALSE) %>%
+aspc_sct_gene <- read_csv(nfkb_tests, show_col_types = FALSE) %>%
   filter(target_set %in% c("chemokine_inflammatory", "adipogenic"), gene %in% aspc_gene_order) %>%
   group_by(KO_gene, gene) %>%
   summarise(
@@ -627,117 +562,33 @@ aspc_sct_gene <- read_csv(panel_g_file, show_col_types = FALSE) %>%
     label = sprintf("%.2f", neglog10_adj_p)
   )
 
-pG <- ggplot(aspc_sct_gene, aes(x = KO_gene, y = gene, fill = neglog10_adj_p_plot)) +
+panel_i <- ggplot(aspc_sct_gene, aes(x = KO_gene, y = gene, fill = neglog10_adj_p_plot)) +
   geom_tile(color = "white", linewidth = 0.24) +
-  geom_text(aes(label = label), size = 2.0, color = morandi$charcoal) +
+  geom_text(aes(label = label), size = 2.0, color = significance_colors$charcoal) +
   scale_fill_gradient(
-    low = morandi$offwhite,
-    high = morandi$red_dark,
+    low = significance_colors$offwhite,
+    high = significance_colors$red_dark,
     limits = c(0, 5),
     name = "-log10(adj.P)"
   ) +
   labs(title = "ASPC scTenifoldKnk KO perturbation", x = NULL, y = NULL) +
-  theme_panel() +
+  theme_perturbation_significance() +
   theme(
     panel.grid.major = element_blank(),
     axis.text.x = element_text(angle = 0, hjust = 0.5)
   )
 
-##J##
+# Panel J. Jun-centered knockout network
 
-final_root <- Sys.getenv("OBESITY_CACHEXIA_JUN", file.path(project_root, "perturbation", "Jun"))
-celloracle_table_dir <- file.path(final_root, "CellOracle_standard", "tables")
-sct_table_dir <- file.path(final_root, "scTenifoldKnk_standard", "tables")
-sct_rds_dir <- file.path(final_root, "scTenifoldKnk_standard", "objects")
-morandi <- list(
-  red = "#B65A54",
-  red_dark = "#8F3F3A",
-  blue = "#6F89A6",
-  blue_dark = "#526A86",
-  green = "#7E9976",
-  rose = "#C9A0A0",
-  taupe = "#B8A79C",
-  cream = "#F2EEE9",
-  grey = "#CFC7BF",
-  dark = "#2D2D2D"
+set.seed(1)
+panel_j <- plot_knockout_network(
+  figure_input(8, "sctenifold_jun_network.rds"),
+  "Jun"
 )
 
-theme_pub <- function(base_size = 7) {
-  theme_classic(base_size = base_size, base_family = "Arial") +
-    theme(
-      text = element_text(family = "Arial", colour = morandi$dark),
-      plot.title = element_text(hjust = 0.5, face = "bold", size = base_size + 1),
-      axis.title = element_text(size = base_size),
-      axis.text = element_text(size = base_size - 1, colour = morandi$dark),
-      axis.text.x = element_text(angle = 45, hjust = 1, vjust = 1),
-      legend.title = element_text(size = base_size - 1),
-      legend.text = element_text(size = base_size - 2),
-      strip.background = element_rect(fill = "white", colour = morandi$grey, linewidth = 0.25),
-      strip.text = element_text(face = "bold", size = base_size - 1),
-      panel.grid.major = element_line(colour = "#E8E2DD", linewidth = 0.25),
-      panel.grid.minor = element_blank()
-    )
-}
+# Panel K. scTenifoldKnk Jun knockout response
 
-jun_seed1_rds <- file.path(sct_rds_dir, "scTenifoldKnk_ASPC_CAC_Jun_KO_seed1.rds")
-  graph <- network_from_plotko_logic(jun_seed1_rds, "Jun")
-  p_network <- ggraph(graph, layout = "fr") +
-    geom_edge_link(
-      aes(edge_colour = sign, edge_width = abs_weight),
-      arrow = arrow(length = unit(1.2, "mm"), type = "closed"),
-      end_cap = circle(1.6, "mm"),
-      alpha = 0.72
-    ) +
-    geom_node_point(aes(fill = role), shape = 21, size = 3.1, colour = "white", stroke = 0.25) +
-    geom_node_text(aes(label = name), repel = TRUE, size = 1.8, family = "Arial", colour = morandi$dark) +
-    scale_edge_colour_manual(values = c("Positive" = morandi$red_dark, "Negative" = morandi$blue_dark)) +
-    scale_edge_width(range = c(0.2, 1.0), guide = "none") +
-    scale_fill_manual(values = c("KO gene" = morandi$red, "Selected differential gene" = morandi$taupe)) +
-    labs(title = "ASPC Jun KO network") +
-    theme_void(base_size = 7) +
-    theme(
-      text = element_text(family = "Arial", colour = morandi$dark),
-      plot.title = element_text(hjust = 0.5, face = "bold", size = 8),
-      legend.position = "bottom",
-      legend.title = element_text(size = 6),
-      legend.text = element_text(size = 5)
-    )
-
-##K##
-
-morandi <- list(
-  red = "#B65A54",
-  blue = "#6F89A6",
-  cream = "#F2EEE9",
-  dark = "#2D2D2D"
-)
-
-theme_pub <- function(base_size = 7) {
-  theme_classic(base_size = base_size, base_family = "Arial") +
-    theme(
-      text = element_text(family = "Arial", colour = morandi$dark),
-      plot.title = element_text(hjust = 0.5, face = "bold", size = base_size + 1),
-      axis.title = element_text(size = base_size),
-      axis.text = element_text(size = base_size - 1, colour = morandi$dark),
-      axis.text.x = element_text(angle = 0, hjust = 0.5, vjust = 1),
-      legend.title = element_text(size = base_size - 1),
-      legend.text = element_text(size = base_size - 2),
-      strip.background = element_blank(),
-      strip.text.y.left = element_text(angle = 0, hjust = 1, face = "bold", size = 5.5),
-      panel.grid.major = element_line(colour = "#E8E2DD", linewidth = 0.25),
-      panel.grid.minor = element_blank()
-    )
-}
-
-cap_value <- function(x, limit) {
-  pmax(pmin(x, limit), -limit)
-}
-
-format_label <- function(x, digits = 2) {
-  ifelse(is.na(x), "", sprintf(paste0("%.", digits, "f"), x))
-}
-
-panel_gene_map_no_adipogenic <- data.frame(
+jun_gene_groups <- data.frame(
   gene_group = c(
     rep("AP-1/stress", 5),
     rep("Inflammatory", 5)
@@ -749,62 +600,16 @@ panel_gene_map_no_adipogenic <- data.frame(
   stringsAsFactors = FALSE
 )
 
-gene_order <- panel_gene_map_no_adipogenic$gene
+gene_order <- jun_gene_groups$gene
 group_order <- c("AP-1/stress", "Inflammatory")
 
-celloracle_delta <- read.csv(
-  file.path(celloracle_table_dir, "CellOracle_ASPC_Jun_KO_OE_panelG_JUN_12_gene_delta_nprop3.csv"),
-  check.names = FALSE,
-  stringsAsFactors = FALSE
-) %>%
-  filter(
-    n_propagation == 3,
-    gene_group != "Adipogenic",
-    perturbation == "KO"
-  ) %>%
-  mutate(
-    pert_label = paste(condition, perturbation, TF),
-    gene = factor(gene, levels = rev(gene_order)),
-    gene_group = factor(gene_group, levels = group_order),
-    pert_label = factor(pert_label, levels = "CAC KO Jun"),
-    in_model_flag = in_model %in% c(TRUE, "TRUE", "True", "true"),
-    mean_delta_capped = cap_value(mean_delta, 0.8)
-  ) %>%
-  filter(!is.na(gene), !is.na(pert_label), in_model_flag)
-
-p_celloracle <- ggplot(celloracle_delta, aes(x = pert_label, y = gene, fill = mean_delta_capped)) +
-  geom_tile(colour = "white", linewidth = 0.25) +
-  geom_text(aes(label = format_label(mean_delta, 2)), size = 1.75, family = "Arial", colour = morandi$dark) +
-  facet_grid(gene_group ~ ., scales = "free_y", space = "free_y", switch = "y") +
-  scale_fill_gradient2(
-    low = morandi$blue,
-    mid = morandi$cream,
-    high = morandi$red,
-    midpoint = 0,
-    limits = c(-0.8, 0.8),
-    oob = scales::squish,
-    name = "Mean delta"
-  ) +
-  labs(x = NULL, y = NULL, title = "CellOracle ASPC Jun KO target-gene response") +
-  theme_pub(7) +
-  theme(
-    strip.placement = "outside",
-    panel.spacing.y = grid::unit(0.08, "in")
-  )
-
-seed_files <- list.files(
-  sct_table_dir,
-  pattern = "^scTenifoldKnk_ASPC_CAC_Jun_KO_seed[0-9]+_diffRegulation\\.csv$",
-  full.names = TRUE
-)
-if (length(seed_files) == 0) {
-  stop("No scTenifoldKnk seed-level diffRegulation files found.", call. = FALSE)
-}
+# Compare the same three archived runs used for the median response.
+seed_files <- figure_input(8, paste0("sctenifold_jun_run", 1:3, ".csv"))
 
 sct_direction <- lapply(seed_files, read.csv, check.names = FALSE, stringsAsFactors = FALSE) %>%
   bind_rows() %>%
   mutate(log2_FC = log2(pmax(FC, .Machine$double.xmin))) %>%
-  inner_join(panel_gene_map_no_adipogenic, by = "gene") %>%
+  inner_join(jun_gene_groups, by = "gene") %>%
   group_by(KO_gene, gene_group, gene) %>%
   summarise(
     n_seeds = dplyr::n(),
@@ -823,25 +628,81 @@ sct_direction <- lapply(seed_files, read.csv, check.names = FALSE, stringsAsFact
     median_log2FC_capped = cap_value(median_log2FC, 8)
   )
 
-p_sct <- ggplot(sct_direction, aes(x = KO_gene, y = gene, fill = median_log2FC_capped)) +
+panel_k <- ggplot(sct_direction, aes(x = KO_gene, y = gene, fill = median_log2FC_capped)) +
   geom_tile(aes(linewidth = stable), colour = "white") +
-  geom_text(aes(label = format_label(median_log2FC, 2)), size = 1.75, family = "Arial", colour = morandi$dark) +
+  geom_text(aes(label = format_label(median_log2FC, 2)), size = 1.75, family = "Arial", colour = network_colors$dark) +
   facet_grid(gene_group ~ ., scales = "free_y", space = "free_y", switch = "y") +
   scale_linewidth_manual(values = c(`TRUE` = 0.45, `FALSE` = 0.22), guide = "none") +
   scale_fill_gradient2(
-    low = morandi$blue,
-    mid = morandi$cream,
-    high = morandi$red,
+    low = network_colors$blue,
+    mid = network_colors$cream,
+    high = network_colors$red,
     midpoint = 0,
     limits = c(-8, 8),
     oob = scales::squish,
     name = "Median log2FC"
   ) +
   labs(x = NULL, y = NULL, title = "scTenifoldKnk Jun KO response") +
-  theme_pub(7) +
+  theme_target_response(7) +
   theme(
     strip.placement = "outside",
     panel.spacing.y = grid::unit(0.08, "in")
   )
 
-figure8_panels <- list(A=p_rank, B=p_target, C=p_diff, D=aspc_rss, E=aspc_heat, F=aspc_vln, G=p_target_gene, H=panel_h, I=pG, J=p_network, K=p_sct)
+# Panel L. CellOracle Jun knockout response
+
+celloracle_delta <- read.csv(
+  figure_input(8, "celloracle_jun_target_response.csv"),
+  check.names = FALSE,
+  stringsAsFactors = FALSE
+) %>%
+  filter(
+    n_propagation == 3,
+    gene_group != "Adipogenic",
+    perturbation == "KO"
+  ) %>%
+  mutate(
+    pert_label = paste(condition, perturbation, TF),
+    gene = factor(gene, levels = rev(gene_order)),
+    gene_group = factor(gene_group, levels = group_order),
+    pert_label = factor(pert_label, levels = "CAC KO Jun"),
+    in_model_flag = in_model %in% c(TRUE, "TRUE", "True", "true"),
+    mean_delta_capped = cap_value(mean_delta, 0.8)
+  ) %>%
+  filter(!is.na(gene), !is.na(pert_label), in_model_flag)
+
+panel_l <- ggplot(celloracle_delta, aes(x = pert_label, y = gene, fill = mean_delta_capped)) +
+  geom_tile(colour = "white", linewidth = 0.25) +
+  geom_text(aes(label = format_label(mean_delta, 2)), size = 1.75, family = "Arial", colour = network_colors$dark) +
+  facet_grid(gene_group ~ ., scales = "free_y", space = "free_y", switch = "y") +
+  scale_fill_gradient2(
+    low = network_colors$blue,
+    mid = network_colors$cream,
+    high = network_colors$red,
+    midpoint = 0,
+    limits = c(-0.8, 0.8),
+    oob = scales::squish,
+    name = "Mean delta"
+  ) +
+  labs(x = NULL, y = NULL, title = "CellOracle ASPC Jun KO target-gene response") +
+  theme_target_response(7) +
+  theme(
+    strip.placement = "outside",
+    panel.spacing.y = grid::unit(0.08, "in")
+  )
+
+figure8_panels <- list(
+  A = p_rank,
+  B = p_target,
+  C = p_diff,
+  D = aspc_rss,
+  E = aspc_heat,
+  F = aspc_vln,
+  G = panel_g,
+  H = panel_h,
+  I = panel_i,
+  J = panel_j,
+  K = panel_k,
+  L = panel_l
+)
+if (sys.nframe() == 0) export_panels(figure8_panels, 8)

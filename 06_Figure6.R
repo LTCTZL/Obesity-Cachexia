@@ -1,41 +1,31 @@
-project_root <- Sys.getenv("OBESITY_CACHEXIA_DATA", "data")
-analysis_dir <- file.path(project_root, "mouse", "RROH", "analysis_RRHO2_enrichment")
 suppressPackageStartupMessages({
   library(monocle)
-  library(Biobase)
   library(dplyr)
-  library(tidyr)
   library(tibble)
   library(readr)
   library(ggplot2)
-  library(pheatmap)
   library(grid)
 })
 
-set.seed(20260912)
+source(file.path("R", "utils.R"), local = TRUE)
 
-suppressPackageStartupMessages({
-  library(ggplot2)
-  library(dplyr)
-  library(tibble)
-})
+set.seed(1)
 
-##A##
+# Panel A. Differential expression of Trem2-positive macrophages
 
-de_path <- file.path(analysis_dir, "results", "mac_lipid_gpnmb_nichenet_pyscenic",
-                     "Mac_lipid_Gpnmb_vs_other_mac_DE_all.tsv")
+de_path <- figure_input(6, "trem2_mac_differential_expression.tsv")
 markers <- readr::read_tsv(de_path, show_col_types = FALSE)
 markers$minus_log10_fdr <- -log10(pmax(markers$p_val_adj, .Machine$double.xmin))
 markers$direction <- with(markers, ifelse(p_val_adj < 0.05,
                                          ifelse(avg_log2FC > 0, "Higher", "Lower"),
-                                         "FDR ≥ 0.05"))
+                                         "FDR >= 0.05"))
 panel_a <- ggplot(markers, aes(avg_log2FC, minus_log10_fdr, color = direction)) +
   geom_point(size = 0.9, alpha = 0.7) +
-  scale_color_manual(values = c(Higher = "#BB837B", Lower = "#899BB1", "FDR ≥ 0.05" = "#C6C1BA")) +
+  scale_color_manual(values = c(Higher = "#BB837B", Lower = "#899BB1", "FDR >= 0.05" = "#C6C1BA")) +
   labs(x = "Log2 fold change", y = "-log10(FDR)", color = NULL) +
   theme_classic(base_family = "Arial")
 
-##B##
+# Panel B. GO and KEGG enrichment of displayed terms
 
 morandi_red <- "#BB837B"
 morandi_red_edge <- "#9F6B65"
@@ -88,33 +78,12 @@ plot_bubble <- function(df, x_limits, x_breaks, size_breaks) {
     theme_final_enrichment(base_size = 7)
 }
 
-go_df <- tibble(
-  term = c(
-    "regulation of lipid localization",
-    "positive regulation of lipid localization",
-    "leukocyte cell-cell adhesion",
-    "regulation of lipid storage",
-    "regulation of leukocyte migration",
-    "regulation of leukocyte cell-cell adhesion",
-    "regulation of lipid transport"
-  ),
-  score = c(5.807, 5.701, 5.221, 4.929, 4.797, 4.772, 4.764),
-  gene_count = c(12, 10, 15, 7, 11, 13, 9)
-)
-
-kegg_df <- tibble(
-  term = c(
-    "Phagocytosis",
-    "MAPK signaling pathway",
-    "PI3K-Akt signaling pathway",
-    "JAK-STAT signaling pathway",
-    "Antigen processing and presentation",
-    "Toll-like receptor signaling pathway",
-    "cAMP signaling pathway"
-  ),
-  score = c(4.151, 2.624, 2.269, 2.143, 2.139, 1.144, 1.139),
-  gene_count = c(14, 11, 11, 8, 5, 4, 6)
-)
+# The archived plot uses a fixed set of displayed terms and rounded scores.
+enrichment <- read_tsv(require_input(file.path("source_data", "figure6b_displayed_terms.tsv")),
+                       show_col_types = FALSE) %>%
+  rename(score = minus_log10_fdr)
+go_df <- filter(enrichment, database == "GO")
+kegg_df <- filter(enrichment, database == "KEGG")
 
 p_go <- plot_bubble(
   go_df,
@@ -132,17 +101,9 @@ p_kegg <- plot_bubble(
 
 panel_b <- list(GO = p_go, KEGG = p_kegg)
 
-##C##
+# Panel C. Monocle2 trajectory
 
-base_dir <- file.path(
-  project_root,
-  "mouse/RROH/analysis_RRHO2_enrichment/results",
-  "figure4_myeloid_recluster_resolution_sweep_20260811",
-  "marker_review_res0p2/cac_mono_mac_monocle2_20260812"
-)
-
-cds_path <- file.path(base_dir, "objects/cac_mono_mac_monocle2_cds.rds")
-bcde_table_dir <- file.path(base_dir, "BCDE_pseudotime_panels/tables")
+cds_path <- figure_input(6, "monocle2_trajectory.rds")
 
 morandi <- c(
   red = "#BB837B",
@@ -238,27 +199,16 @@ theme_final <- function(base_size = 11, base_family = "Arial") {
     )
 }
 
-stop_if_missing <- function(path) {
-  if (!file.exists(path)) {
-    stop("Missing required file: ", path, call. = FALSE)
-  }
-}
-
-stop_if_missing(cds_path)
 cds <- readRDS(cds_path)
 
 pd <- as.data.frame(pData(cds))
-label_col <- dplyr::case_when(
-  "figure4_final_focus_label" %in% colnames(pd) ~ "figure4_final_focus_label",
-  "trajectory_label" %in% colnames(pd) ~ "trajectory_label",
-  TRUE ~ NA_character_
-)
-if (is.na(label_col)) {
-  stop("No trajectory label column found in the Monocle2 CellDataSet.", call. = FALSE)
+label_column <- "trajectory_label"
+if (!label_column %in% names(pd)) {
+  stop("Missing trajectory label column: ", label_column, call. = FALSE)
 }
 
 pd$label_display <- factor(
-  clean_label(pd[[label_col]]),
+  clean_label(pd[[label_column]]),
   levels = c("Ccl+ mac", "Hsp1+ mac", "Trem2+ mac", "Mrc1+ mac", "Monocytes")
 )
 pData(cds)$label_display <- pd$label_display
@@ -320,7 +270,7 @@ p_label <- plot_traj_common(
 
 panel_c <- list(state = p_state, time = p_pseudotime, annotation = p_label)
 
-##D##
+# Panel D. Gene programs across pseudotime
 
 expr <- Biobase::exprs(cds)
 sf <- pData(cds)$Size_Factor
@@ -339,14 +289,7 @@ final_heatmap_genes <- c(
   "Ccl4", "Ccl7", "Eps8", "Arhgap10", "Eif4e", "Oasl1", "Hk2", "Mt2"
 )
 
-fallback_cluster_file <- file.path(bcde_table_dir, "D_BEAM_heatmap_gene_clusters_for_enrichment.tsv")
-heatmap_genes <- final_heatmap_genes[final_heatmap_genes %in% rownames(log_norm)]
-
-if (length(heatmap_genes) < 25 && file.exists(fallback_cluster_file)) {
-  fallback_tbl <- read_tsv(fallback_cluster_file, show_col_types = FALSE)
-  heatmap_genes <- fallback_tbl$gene_symbol[fallback_tbl$gene_symbol %in% rownames(log_norm)]
-}
-
+heatmap_genes <- intersect(final_heatmap_genes, rownames(log_norm))
 if (length(heatmap_genes) < 10) {
   stop("Too few heatmap genes found in the Monocle2 expression matrix.", call. = FALSE)
 }
@@ -370,18 +313,10 @@ bin_z <- t(scale(t(bin_expr)))
 bin_z[is.na(bin_z)] <- 0
 bin_z <- pmax(pmin(bin_z * 1.35, 3), -3)
 
-if (all(heatmap_genes %in% final_heatmap_genes)) {
-  cluster_vec <- c(rep("Cluster 1", 12), rep("Cluster 2", 6), rep("Cluster 3", 15), rep("Cluster 4", 17))
-  names(cluster_vec) <- final_heatmap_genes
-  row_clusters <- cluster_vec[heatmap_genes]
-  row_clusters[is.na(row_clusters)] <- "Cluster 4"
-} else if (file.exists(fallback_cluster_file)) {
-  fallback_tbl <- read_tsv(fallback_cluster_file, show_col_types = FALSE)
-  row_clusters <- fallback_tbl$heatmap_cluster[match(heatmap_genes, fallback_tbl$gene_symbol)]
-  row_clusters[is.na(row_clusters)] <- "Cluster 4"
-} else {
-  row_clusters <- rep("Cluster 4", length(heatmap_genes))
-}
+cluster_sizes <- c(12, 6, 15, 17)
+gene_clusters <- setNames(rep(paste("Cluster", seq_along(cluster_sizes)), cluster_sizes),
+                          final_heatmap_genes)
+row_clusters <- gene_clusters[heatmap_genes]
 
 row_ann <- data.frame(
   Cluster = factor(row_clusters, levels = paste0("Cluster ", 1:4)),
@@ -410,7 +345,7 @@ ph <- pheatmap::pheatmap(
 )
 panel_d <- ph
 
-##E##
+# Panel E. Cell-state composition across pseudotime
 
 meta_bins <- meta %>%
   mutate(pt_bin = cut(Pseudotime, breaks = 20, include.lowest = TRUE)) %>%
@@ -435,37 +370,12 @@ p_stack <- ggplot(meta_bins, aes(pt_index, frac, fill = label_display)) +
   )
 panel_e <- p_stack
 
-##F##
+# Panel F. Signature scores across pseudotime
 
-score_file <- file.path(bcde_table_dir, "C_signature_scores_by_cell.tsv")
-if (file.exists(score_file)) {
-  score_df <- read_tsv(score_file, show_col_types = FALSE)
-} else {
-  signatures <- list(
-    Monocyte = c("Ly6c2", "Ccr2", "Plac8", "S100a8", "S100a9", "Lst1"),
-    Inflammatory = c("Ccl2", "Ccl7", "Tnfaip2", "Il1b", "Nfkb1", "Ccl4", "Cxcl2"),
-    HSP_stress = c("Hspa1a", "Hspa1b", "Dnajb1", "Bag3", "Jun", "Fos", "Atf3"),
-    LAM_lipid = c("Trem2", "Gpnmb", "Apoe", "Lpl", "Lgals3", "C1qa", "C1qc")
-  )
-  score_signature <- function(gene_set, mat) {
-    genes <- intersect(gene_set, rownames(mat))
-    if (length(genes) < 2) {
-      return(rep(NA_real_, ncol(mat)))
-    }
-    z <- t(scale(t(as.matrix(mat[genes, , drop = FALSE]))))
-    colMeans(z, na.rm = TRUE)
-  }
-  score_df <- lapply(names(signatures), function(sig) {
-    tibble(
-      cell_id = colnames(cds),
-      signature = sig,
-      score = score_signature(signatures[[sig]], log_norm)
-    )
-  }) %>%
-    bind_rows() %>%
-    left_join(meta %>% dplyr::select(cell_id, Pseudotime, label_display), by = "cell_id") %>%
-    filter(!is.na(score), !is.na(Pseudotime))
-}
+score_df <- read_tsv(
+  figure_input(6, "pseudotime_signature_scores.tsv"),
+  show_col_types = FALSE
+)
 
 score_df <- score_df %>%
   mutate(signature = factor(signature, levels = c("HSP_stress", "Inflammatory", "LAM_lipid", "Monocyte"))) %>%
@@ -485,3 +395,6 @@ p_score <- ggplot(score_df, aes(Pseudotime, score, colour = signature, fill = si
     panel.spacing.x = unit(10, "pt")
   )
 panel_f <- p_score
+
+figure6_panels <- list(A = panel_a, B = panel_b, C = panel_c, D = panel_d, E = panel_e, F = panel_f)
+if (sys.nframe() == 0) export_panels(figure6_panels, 6)

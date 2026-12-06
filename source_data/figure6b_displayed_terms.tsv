@@ -1,0 +1,15 @@
+database	term	minus_log10_fdr	gene_count
+GO	regulation of lipid localization	5.807	12
+GO	positive regulation of lipid localization	5.701	10
+GO	leukocyte cell-cell adhesion	5.221	15
+GO	regulation of lipid storage	4.929	7
+GO	regulation of leukocyte migration	4.797	11
+GO	regulation of leukocyte cell-cell adhesion	4.772	13
+GO	regulation of lipid transport	4.764	9
+KEGG	Phagocytosis	4.151	14
+KEGG	MAPK signaling pathway	2.624	11
+KEGG	PI3K-Akt signaling pathway	2.269	11
+KEGG	JAK-STAT signaling pathway	2.143	8
+KEGG	Antigen processing and presentation	2.139	5
+KEGG	Toll-like receptor signaling pathway	1.144	4
+KEGG	cAMP signaling pathway	1.139	6

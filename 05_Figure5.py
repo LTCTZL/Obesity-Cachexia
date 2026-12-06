@@ -1,14 +1,18 @@
 import os
 from pathlib import Path
+import sys
 
-project_dir = Path(os.environ.get("OBESITY_CACHEXIA_DATA", "data"))
-data_dir = project_dir / "mouse/RROH/analysis_RRHO2_enrichment/results/figure5_latest_myeloid_annotation_20260819"
 import numpy as np
 import pandas as pd
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 
+
+mpl.use("Agg")
+
+project_root = Path(os.environ.get("OBESITY_CACHEXIA_DATA", "data"))
+data_dir = project_root / "figure5"
 
 mpl.rcParams.update(
     {
@@ -62,7 +66,6 @@ obese_monomac_order = [
     "Resident_macrophage",
     "LAM",
 ]
-obese_monomac_display = [short_label.get(x.replace("_", " "), x.replace("_", " ")) for x in obese_monomac_order]
 
 cachexia_primary_order = [
     "Ccl+ mac",
@@ -106,10 +109,8 @@ green_cmap = LinearSegmentedColormap.from_list(
     "green_cmap", ["#F7F2EE", "#E1E6DD", "#95A897", "#80998A"]
 )
 
-
 def read_table(name):
     return pd.read_csv(data_dir / name, sep="\t")
-
 
 def trim_axes(ax):
     ax.spines["top"].set_visible(False)
@@ -119,7 +120,6 @@ def trim_axes(ax):
     ax.yaxis.label.set_size(5.8)
     ax.title.set_size(6.6)
     ax.title.set_weight("bold")
-
 
 def plot_feature(ax, df, score_col, title):
     plot_df = df[np.isfinite(df[score_col])].copy()
@@ -146,7 +146,6 @@ def plot_feature(ax, df, score_col, title):
     cbar = ax.figure.colorbar(sc, ax=ax, fraction=0.035, pad=0.012)
     cbar.ax.tick_params(labelsize=4.8, length=1.5, width=0.3, pad=1)
     cbar.set_label("Score z", fontsize=5.2, labelpad=1.0)
-
 
 def plot_violin(ax, df, score_col, order, title):
     values = []
@@ -177,24 +176,25 @@ def plot_violin(ax, df, score_col, order, title):
     ax.set_title(title, pad=2.5)
     trim_axes(ax)
 
-
-
-def plot_heatmap(ax, mat, title, cmap, vmin=0, vmax=1, cbar_label="", fmt=".2f"):
+def plot_heatmap(ax, mat, title, cmap, vmin=0, vmax=1, cbar_label="", rotation=25):
     im = ax.imshow(mat.values, aspect="auto", cmap=cmap, vmin=vmin, vmax=vmax)
     ax.set_xticks(np.arange(mat.shape[1]))
     ax.set_yticks(np.arange(mat.shape[0]))
     ax.set_xticklabels([short_label.get(x.replace("_", " "), x.replace("_", " "))
-                        for x in mat.columns], rotation=25,
-                       ha="right", fontsize=5.0)
+                        for x in mat.columns], rotation=rotation,
+                       ha="right" if rotation else "center", fontsize=5.0)
     ax.set_yticklabels(mat.index, fontsize=5.2)
     ax.set_title(title, pad=3.0, fontsize=6.8, fontweight="bold")
     ax.tick_params(length=0)
     for i in range(mat.shape[0]):
         for j in range(mat.shape[1]):
             val = mat.iloc[i, j]
-            txt_color = "white" if val > (vmin + vmax) / 2 else "#222222"
-            ax.text(j, i, format(val, fmt), ha="center", va="center",
-                    fontsize=4.8, color=txt_color)
+            if np.isfinite(val):
+                red, green, blue, _ = im.cmap(im.norm(val))
+                luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+                text_color = "white" if luminance < 0.5 else "#222222"
+                ax.text(j, i, f"{val:.2f}", ha="center", va="center",
+                        fontsize=4.8, color=text_color)
     for spine in ax.spines.values():
         spine.set_visible(False)
 
@@ -202,7 +202,6 @@ def plot_heatmap(ax, mat, title, cmap, vmin=0, vmax=1, cbar_label="", fmt=".2f")
     cbar.ax.tick_params(labelsize=4.8, length=1.5, width=0.3, pad=1)
     if cbar_label:
         cbar.set_label(cbar_label, fontsize=5.2, labelpad=1.0)
-
 
 obesity_score = read_table("obesity_specific_scores_by_cell.tsv")
 cachexia_score = read_table("cachexia_specific_scores_by_cell.tsv")
@@ -258,7 +257,6 @@ polar_mat = (
     .reindex(index=polar_order, columns=["M1-like", "M2/suppressive"])
 )
 
-
 def plot_states(ax, scores, order, title):
     for state in order:
         cells = scores.loc[scores["label_display"] == state]
@@ -269,45 +267,48 @@ def plot_states(ax, scores, order, title):
     ax.legend(frameon=False, fontsize=6, markerscale=2)
     trim_axes(ax)
 
-##A##
-panel_a_states, ax = plt.subplots()
+# Panel A. Obesity myeloid states
+panel_a, ax = plt.subplots()
 plot_states(ax, obesity_score, obese_primary_order, "Obesity states")
-##B##
+# Panel B. Obesity-specific signature on UMAP
 panel_b, ax = plt.subplots()
 plot_feature(ax, obesity_score, "obesity_specific_score_z", "Obesity-specific signature")
 
-##C##
+# Panel C. Obesity VISION scores by state
 panel_c, ax = plt.subplots()
 plot_violin(ax, vision_obesity, "vision_obesity_specific_score_z", obese_primary_order,
             "Obesity VISION")
 
-##D##
-panel_d_states, ax = plt.subplots()
+# Panel D. Cachexia myeloid states
+panel_d, ax = plt.subplots()
 plot_states(ax, cachexia_score, cachexia_primary_order, "Cachexia states")
-##E##
+# Panel E. Cachexia-specific signature on UMAP
 panel_e, ax = plt.subplots()
 plot_feature(ax, cachexia_score, "cachexia_specific_score_z", "Cachexia-specific signature")
 
-##F##
+# Panel F. Cachexia VISION scores by macrophage state
 panel_f, ax = plt.subplots()
 plot_violin(ax, vision_cachexia, "vision_cachexia_specific_score_z", cachexia_primary_order[:4],
             "CAC VISION")
 
-##G##
-panel_g_assignment, ax = plt.subplots()
+# Panel G. Obesity-trained cell-state assignment
+panel_g, ax = plt.subplots()
 plot_heatmap(ax, assign_mat, "Obesity-trained assignment", blue_cmap, cbar_label="Fraction")
-##H##
-panel_h_similarity, ax = plt.subplots()
+# Panel H. Median similarity across repeated runs
+panel_h, ax = plt.subplots()
 plot_heatmap(ax, pan_mat, "Repeated cross-state similarity", green_cmap, cbar_label="Median")
 
-##I##
+# Panel I. Macrophage polarization programs
 panel_i, ax = plt.subplots()
-im = ax.imshow(polar_mat.values, aspect="auto", cmap=score_cmap, vmin=-1.6, vmax=1.6)
-ax.set_xticks(np.arange(polar_mat.shape[1]), polar_mat.columns)
-ax.set_yticks(np.arange(polar_mat.shape[0]), [short_label.get(x, x) for x in polar_mat.index])
-ax.tick_params(length=0)
-ax.set_title("Macrophage polarization programs")
-for (i, j), value in np.ndenumerate(polar_mat.values):
-    if np.isfinite(value):
-        ax.text(j, i, f"{value:.2f}", ha="center", va="center")
-panel_i.colorbar(im, ax=ax, label="Mean score z")
+plot_heatmap(ax, polar_mat, "Macrophage polarization programs", score_cmap,
+             vmin=-1.6, vmax=1.6, cbar_label="Mean score z", rotation=0)
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        raise SystemExit("Supply at most one output directory.")
+    output = Path(sys.argv[1] if len(sys.argv) == 2 else "figures") / "figure5"
+    output.mkdir(parents=True, exist_ok=True)
+    panels = (panel_a, panel_b, panel_c, panel_d, panel_e, panel_f, panel_g, panel_h, panel_i)
+    for name, figure in zip("ABCDEFGHI", panels):
+        figure.savefig(output / f"panel_{name}.pdf", bbox_inches="tight")
+        plt.close(figure)

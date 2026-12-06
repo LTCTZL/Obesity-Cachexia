@@ -5,21 +5,10 @@ suppressPackageStartupMessages({
   library(patchwork)
 })
 
-project_root <- Sys.getenv("OBESITY_CACHEXIA_DATA", "data")
-analysis_dir <- file.path(project_root, "mouse", "RROH", "analysis_RRHO2_enrichment")
-root_dir <- project_root
-rrho_dir <- file.path(root_dir, "mouse", "RROH", "analysis_RRHO2_enrichment")
-result_dir <- file.path(rrho_dir, "results", "figure1_revised")
-module_dir <- file.path(result_dir, "module_preservation_crossWGCNA")
-ora_dir <- file.path(module_dir, "module_target_enrichment")
-hub_dir <- file.path(module_dir, "turquoise_hub_rrho2_integration")
-hub_ora_dir <- file.path(hub_dir, "visceral_turquoise_hub_class_local_ORA")
+source(file.path("R", "utils.R"), local = TRUE)
 
-read_tsv <- function(path) {
-  if (!file.exists(path)) {
-    stop("Missing required input: ", path)
-  }
-  data.table::fread(path, sep = "\t", data.table = TRUE)
+read_module_table <- function(filename) {
+  data.table::fread(figure_input(2, filename), sep = "\t")
 }
 
 neglog10 <- function(x) {
@@ -53,12 +42,9 @@ strip_term_key <- function(x, width = 29) {
 
 morandi_red <- "#BB837B"
 morandi_red_dark <- "#9F6B65"
-morandi_blue <- "#899BB1"
 morandi_blue_dark <- "#687C95"
 morandi_teal <- "#95A897"
-morandi_teal_dark <- "#758A79"
 morandi_warm <- "#CB9E97"
-morandi_purple <- "#8F7F99"
 morandi_neutral <- "#B9AAA3"
 morandi_mid <- "#EDE0DA"
 morandi_paper <- "#F7F2EE"
@@ -125,9 +111,9 @@ theme_fig <- function(base_size = 8) {
     )
 }
 
-##A##
+# Panel A. WGCNA module preservation by depot
 
-pres <- read_tsv(file.path(module_dir, "module_preservation_all_stats.tsv"))
+pres <- read_module_table("module_preservation.tsv")
 pres[, target_id := module_id_from_pair(pair_id, module)]
 pres[, pair_short := fifelse(grepl("^Visceral", pair_label), "Visceral", "Subcutaneous")]
 pres[, rank_z := frank(-Zsummary.pres, ties.method = "first"), by = pair_short]
@@ -156,7 +142,7 @@ p_a <- ggplot(pres_plot, aes(Zsummary.pres, y_id, fill = fill_col)) +
   labs(tag = "A", x = "Zsummary preservation", y = NULL) +
   theme_fig(base_size = 8)
 
-##B##
+# Panel B. Disease associations of module eigengenes
 
 dir_plot <- pres[target_id %chin% target_modules, .(
   target_id,
@@ -191,9 +177,9 @@ p_b <- ggplot(dir_long, aes(condition, target_label, fill = correlation)) +
   guides(fill = "none") +
   theme(panel.grid = element_blank(), axis.text.y = element_text(face = "bold", color = ink))
 
-##C##
+# Panel C. Pathway enrichment of selected modules
 
-module_ora <- read_tsv(file.path(ora_dir, "module_genes_msigdb_ORA_top20.tsv"))
+module_ora <- read_module_table("module_gene_set_enrichment.tsv")
 module_ora[, p.adjust := as.numeric(p.adjust)]
 module_ora[, Count := as.numeric(Count)]
 
@@ -299,9 +285,9 @@ p_c <- ggplot(module_terms, aes(y = term_key)) +
   theme_fig(base_size = 7.8) +
   theme(strip.text.y = element_text(angle = 0), panel.grid.major.y = element_blank())
 
-##D##
+# Panel D. Visceral immune module hub scores
 
-hub <- read_tsv(file.path(hub_dir, "visceral_turquoise_hub_metrics_obesity_cachexia.tsv"))
+hub <- read_module_table("visceral_turquoise_hub_metrics.tsv")
 hub[, hub_score_obesity := as.numeric(hub_score_obesity)]
 hub[, hub_score_cachexia := as.numeric(hub_score_cachexia)]
 hub[, common_score := as.numeric(common_score)]
@@ -334,9 +320,9 @@ p_d <- ggplot(hub, aes(hub_score_obesity, hub_score_cachexia, color = hub_class)
   theme_fig(base_size = 8) +
   guides(color = "none")
 
-##E##
+# Panel E. Gene sets and enrichment by hub class
 
-hub_class <- read_tsv(file.path(hub_dir, "visceral_turquoise_hub_class_summary.tsv"))
+hub_class <- read_module_table("hub_class_summary.tsv")
 hub_class[, hub_class := factor(hub_class, levels = class_order)]
 hub_class_plot <- hub_class[hub_class != "not_top_hub"]
 
@@ -350,7 +336,7 @@ p_e_bar <- ggplot(hub_class_plot, aes(hub_class, n_genes, fill = hub_class)) +
   theme_fig(base_size = 7.2) +
   theme(axis.text.x = element_text(angle = 22, hjust = 1, color = ink))
 
-hub_ora <- read_tsv(file.path(hub_ora_dir, "visceral_turquoise_hub_class_local_ORA_top20.tsv"))
+hub_ora <- read_module_table("hub_class_enrichment.tsv")
 hub_ora[, p.adjust := as.numeric(p.adjust)]
 hub_ora[, Count := as.numeric(Count)]
 
@@ -462,9 +448,9 @@ p_e_ora <- ggplot(hub_terms, aes(y = term_key)) +
 
 p_e <- p_e_bar / p_e_ora + plot_layout(heights = c(0.36, 1.1))
 
-##F##
+# Panel F. Module overlap with RRHO2 quadrants
 
-fisher <- read_tsv(file.path(hub_dir, "module_RRHO2_quadrant_fisher_all.tsv"))
+fisher <- read_module_table("module_rrho2_overlap.tsv")
 fisher[, fdr_global := as.numeric(fdr_global)]
 fisher[, odds_ratio := as.numeric(odds_ratio)]
 fisher[, overlap_n := as.numeric(overlap_n)]
@@ -505,3 +491,6 @@ p_f <- ggplot(fisher, aes(quadrant, target_label)) +
     axis.text.x = element_text(face = "bold", color = ink),
     axis.text.y = element_text(face = "bold", color = ink)
   )
+
+figure2_panels <- list(A = p_a, B = p_b, C = p_c, D = p_d, E = p_e, F = p_f)
+if (sys.nframe() == 0) export_panels(figure2_panels, 2)
