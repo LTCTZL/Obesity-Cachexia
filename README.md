@@ -14,8 +14,3 @@ Code for Figures 1–8 of a comparative study of adipose tissue remodeling in ob
 | 6 | [06_Figure6.R](06_Figure6.R) | Trem2-positive macrophage differential expression and functional enrichment, Monocle2 trajectory, pseudotime-associated genes and program scores. |
 | 7 | [07_Figure7.R](07_Figure7.R) | CellChat networks, pathway-level signaling roles, relative information flow, and TNF and CCL signaling and expression. |
 | 8 | [08_Figure8.R](08_Figure8.R) | NicheNet ligand activity and target predictions, SCENIC regulon activity, and CellOracle and scTenifoldKnk virtual perturbation outputs. |
-
-Set `OBESITY_CACHEXIA_DATA` to the directory containing the processed inputs, or place them under `data/`. Expected paths are specified in each script. The scripts construct individual panels from the processed files.
-
-
-Figure 8 uses the archived ligand–receptor fold-change table and JUN perturbation results. Their paths can also be set through `OBESITY_CACHEXIA_LIGAND_LFC` and `OBESITY_CACHEXIA_JUN`, respectively. The Nfkb1 and Jun centered network panels use scTenifoldKnk networks. CellOracle contributes the target-gene response panel.
